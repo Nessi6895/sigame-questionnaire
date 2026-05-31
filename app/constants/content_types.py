@@ -1,0 +1,40 @@
+PURPOSE_QUESTION = "question"
+PURPOSE_ANSWER = "answer"
+
+CONTENT_PURPOSES = {
+    PURPOSE_QUESTION: "Контент вопроса",
+    PURPOSE_ANSWER: "Контент ответа",
+}
+
+CONTENT_TEXT = "text"
+CONTENT_IMAGE = "image"
+CONTENT_AUDIO = "audio"
+CONTENT_VIDEO = "video"
+CONTENT_HTML = "html"
+
+CONTENT_TYPES = {
+    CONTENT_TEXT: "Текст",
+    CONTENT_IMAGE: "Изображение",
+    CONTENT_AUDIO: "Аудио",
+    CONTENT_VIDEO: "Видео",
+    CONTENT_HTML: "HTML",
+}
+
+MEDIA_CONTENT_TYPES = {
+    CONTENT_IMAGE,
+    CONTENT_AUDIO,
+    CONTENT_VIDEO,
+    CONTENT_HTML,
+}
+
+PLACEMENT_SCREEN = "screen"
+PLACEMENT_REPLIC = "replic"
+PLACEMENT_BACKGROUND = "background"
+
+CONTENT_PLACEMENTS = {
+    PLACEMENT_SCREEN: "Экран",
+    PLACEMENT_REPLIC: "Реплика",
+    PLACEMENT_BACKGROUND: "Фон",
+}
+
+DEFAULT_PLACEMENT = PLACEMENT_SCREEN

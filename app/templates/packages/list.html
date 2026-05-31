@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{% block title %}Пакеты — SIGame Pack Editor{% endblock %}
+
+{% block content %}
+<h1>Пакеты</h1>
+<p><a class="btn" href="/packages/new">Создать пакет</a></p>
+
+<div class="card">
+  {% if packages %}
+  <table>
+    <thead>
+      <tr>
+        <th>Название</th>
+        <th>Издатель</th>
+        <th>Язык</th>
+        <th>Создан</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for package in packages %}
+      <tr>
+        <td>{{ package.name }}</td>
+        <td>{{ package.publisher or "—" }}</td>
+        <td>{{ package.language }}</td>
+        <td>{{ package.created_at.strftime("%Y-%m-%d %H:%M") }}</td>
+        <td>
+          <a href="/packages/{{ package.id }}/edit">Редактировать</a>
+          <form method="post" action="/packages/{{ package.id }}/delete" class="delete-form inline" onsubmit="return confirm('Удалить пакет?')">
+            <button type="submit" class="danger">Удалить</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Пакетов пока нет.</p>
+  {% endif %}
+</div>
+{% endblock %}

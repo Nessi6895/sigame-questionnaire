@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% block title %}Новый пакет — SIGame Pack Editor{% endblock %}
+
+{% block content %}
+<h1>Новый пакет</h1>
+
+<div class="card">
+  <form method="post" action="/packages/new">
+    <label>
+      Название *
+      <input type="text" name="name" required>
+    </label>
+    <label>
+      Издатель
+      <input type="text" name="publisher">
+    </label>
+    <label>
+      Язык
+      <input type="text" name="language" value="ru">
+    </label>
+    <label>
+      Сложность
+      <input type="text" name="difficulty">
+    </label>
+    <div class="actions">
+      <button type="submit">Создать</button>
+      <a class="btn secondary" href="/packages">Отмена</a>
+    </div>
+  </form>
+</div>
+{% endblock %}
