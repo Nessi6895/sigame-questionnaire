@@ -2,7 +2,8 @@ import io
 import xml.etree.ElementTree as ET
 import zipfile
 
-from app.fs import package_dir
+from app.constants.content_types import MEDIA_CONTENT_TYPES
+from app.fs import resolve_package_file
 from app.model import (
     Package,
     Question,
@@ -141,14 +142,24 @@ def build_content_xml(package: Package) -> bytes:
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
+def _collect_media_refs(package: Package) -> set[str]:
+    refs: set[str] = set()
+    for rnd in package.rounds:
+        for theme in rnd.themes:
+            for question in theme.questions:
+                for item in question.content_items:
+                    if item.is_ref and item.type in MEDIA_CONTENT_TYPES and item.value:
+                        refs.add(item.value)
+    return refs
+
+
 def export_package_to_siq(package: Package) -> bytes:
     content_xml = build_content_xml(package)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("content.xml", content_xml)
-        pkg_dir = package_dir(package.id)
-        if pkg_dir.exists():
-            for path in pkg_dir.rglob("*"):
-                if path.is_file():
-                    archive.write(path, path.relative_to(pkg_dir).as_posix())
+        for ref in _collect_media_refs(package):
+            path = resolve_package_file(package.id, ref)
+            if path is not None:
+                archive.write(path, ref)
     return buffer.getvalue()
