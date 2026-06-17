@@ -1,9 +1,9 @@
+from pathlib import Path
+
 from urllib.parse import quote
 
-import json
-
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from typing import Annotated
 
@@ -13,7 +13,9 @@ from app.constants.content_types import (
     CONTENT_TEXT,
     CONTENT_TYPES,
     DEFAULT_PLACEMENT,
+    MEDIA_CONTENT_TYPES,
 )
+from app.fs import resolve_package_file
 from app.exporter.siq_exporter import export_package_to_siq
 from app.model import (
     is_secret_form_question,
@@ -35,7 +37,7 @@ from app.store import store
 SECRET_FORM_TYPES = {SECRET, SECRET_PUBLIC_PRICE}
 
 
-def _questions_data_json(package) -> str:
+def _questions_data(package) -> dict[str, dict]:
     data: dict[str, dict] = {}
     for rnd in package.rounds:
         for theme in rnd.themes:
@@ -54,13 +56,24 @@ def _questions_data_json(package) -> str:
                     "question_type": question_xml_type(question),
                     "question_text": "\n".join(texts),
                     "answers": [answer.text for answer in question.answers],
+                    "content_items": [
+                        {
+                            "id": item.id,
+                            "purpose": item.purpose,
+                            "type": item.type,
+                            "value": item.value,
+                            "is_ref": item.is_ref,
+                            "order_index": item.order_index,
+                        }
+                        for item in question.content_items
+                    ],
                     "secret_theme": secret.theme if secret and secret.theme else "",
                     "secret_price_min": secret.price_min if secret and secret.price_min is not None else "",
                     "secret_price_max": secret.price_max if secret and secret.price_max is not None else "",
                     "secret_price_step": secret.price_step if secret and secret.price_step is not None else "",
                     "secret_selection_mode": secret.selection_mode if secret and secret.selection_mode else "",
                 }
-    return json.dumps(data, ensure_ascii=False)
+    return data
 
 
 def _round_grid_cols(round_obj) -> int:
@@ -90,7 +103,13 @@ templates.env.globals["question_secret"] = question_secret_settings
 templates.env.globals["is_secret_form_question"] = is_secret_form_question
 templates.env.globals["is_secret_no_question"] = is_secret_no_question
 templates.env.globals["round_grid_cols"] = _round_grid_cols
+templates.env.globals["secret_form_types"] = sorted(SECRET_FORM_TYPES)
 templates.env.globals["question_at"] = _question_at
+
+
+@router.get("/packages/{package_id}/questions.json")
+def package_questions_json(package_id: int) -> dict[str, dict]:
+    return _questions_data(store.get_package(package_id))
 
 
 def _redirect_edit(package_id: int, error: str | None = None) -> RedirectResponse:
@@ -130,26 +149,36 @@ def _secret_fields(
 
 
 async def _resolve_content_value(
-    package_id: int,
     content_type: str,
     value: str,
-    media_file: UploadFile | None,
 ) -> tuple[str, bool]:
     if content_type == "text":
         return value.strip(), False
-    if media_file and media_file.filename:
-        data = await media_file.read()
-        path = store.save_content_file(
-            package_id, content_type, media_file.filename, data
-        )
-        return path, True
     return value.strip(), True
 
 
 @router.get("/packages")
-def list_packages(request: Request):
+def list_packages(request: Request, error: str = ""):
     return templates.TemplateResponse(
-        request, "packages/list.html", {"packages": store.list_packages()}
+        request, "packages/list.html", {"packages": store.list_packages(), "error": error}
+    )
+
+
+@router.post("/packages/import")
+async def import_package(file: UploadFile = File(...)):
+    fallback_name = Path(file.filename).stem if file.filename else None
+    try:
+        data = await file.read()
+        package = store.import_package(data, fallback_name=fallback_name)
+    except HTTPException as exc:
+        if exc.status_code == 400:
+            return RedirectResponse(
+                url=f"/packages?error={quote(str(exc.detail))}",
+                status_code=303,
+            )
+        raise
+    return RedirectResponse(
+        url=f"/packages/{package.id}/edit", status_code=303
     )
 
 
@@ -184,7 +213,6 @@ def edit_package(request: Request, package_id: int, error: str = ""):
         "packages/edit.html",
         {
             "package": package,
-            "questions_data": _questions_data_json(package),
             "error": error,
         },
     )
@@ -230,42 +258,8 @@ def add_theme(package_id: int, round_id: int, name: str = Form(...)):
     return _redirect_edit(package_id)
 
 
-@router.post("/packages/{package_id}/themes/{theme_id}/questions")
-def add_question(
-    package_id: int,
-    theme_id: int,
-    price: int = Form(100),
-    question_type: str = Form(DEFAULT_QUESTION_TYPE),
-    secret_theme: str = Form(""),
-    secret_price_min: str = Form(""),
-    secret_price_max: str = Form(""),
-    secret_price_step: str = Form(""),
-    secret_selection_mode: str = Form(""),
-):
-    secret = _secret_fields(
-        question_type,
-        secret_theme,
-        secret_price_min,
-        secret_price_max,
-        secret_price_step,
-        secret_selection_mode,
-    )
-    store.add_question(
-        package_id,
-        theme_id,
-        price=price,
-        question_type=question_type,
-        secret_theme=secret[0],
-        secret_price_min=secret[1],
-        secret_price_max=secret[2],
-        secret_price_step=secret[3],
-        secret_selection_mode=secret[4],
-    )
-    return _redirect_edit(package_id)
-
-
 @router.post("/packages/{package_id}/questions/save")
-def save_question(
+async def save_question(
     package_id: int,
     theme_id: int = Form(...),
     order_index: int = Form(...),
@@ -279,6 +273,8 @@ def save_question(
     secret_price_max: str = Form(""),
     secret_price_step: str = Form(""),
     secret_selection_mode: str = Form(""),
+    question_images: Annotated[list[UploadFile], File()] = [],
+    question_audios: Annotated[list[UploadFile], File()] = [],
 ):
     parsed_id = int(question_id) if question_id.strip() else None
     secret = _secret_fields(
@@ -289,6 +285,13 @@ def save_question(
         secret_price_step,
         secret_selection_mode,
     )
+    pending_media: list[tuple[str, str, bytes]] = []
+    for upload in question_images:
+        if upload.filename:
+            pending_media.append(("image", upload.filename, await upload.read()))
+    for upload in question_audios:
+        if upload.filename:
+            pending_media.append(("audio", upload.filename, await upload.read()))
     try:
         store.save_question(
             package_id,
@@ -304,45 +307,12 @@ def save_question(
             secret_price_max=secret[2],
             secret_price_step=secret[3],
             secret_selection_mode=secret[4],
+            pending_media=pending_media or None,
         )
     except HTTPException as exc:
         if exc.status_code == 400:
             return _redirect_edit(package_id, str(exc.detail))
         raise
-    return _redirect_edit(package_id)
-
-
-@router.post("/packages/{package_id}/questions/{question_id}/edit")
-def update_question(
-    package_id: int,
-    question_id: int,
-    price: int = Form(100),
-    question_type: str = Form(DEFAULT_QUESTION_TYPE),
-    secret_theme: str = Form(""),
-    secret_price_min: str = Form(""),
-    secret_price_max: str = Form(""),
-    secret_selection_mode: str = Form(""),
-    secret_price_step: str = Form(""),
-):
-    secret = _secret_fields(
-        question_type,
-        secret_theme,
-        secret_price_min,
-        secret_price_max,
-        secret_price_step,
-        secret_selection_mode,
-    )
-    store.update_question(
-        package_id,
-        question_id,
-        price=price,
-        question_type=question_type,
-        secret_theme=secret[0],
-        secret_price_min=secret[1],
-        secret_price_max=secret[2],
-        secret_price_step=secret[3],
-        secret_selection_mode=secret[4],
-    )
     return _redirect_edit(package_id)
 
 
@@ -358,11 +328,26 @@ async def add_content_item(
     wait_for_finish: str = Form("true"),
     media_file: UploadFile | None = File(None),
 ):
-    resolved_value, resolved_is_ref = await _resolve_content_value(
-        package_id,
+    parsed_duration = _optional_int(duration)
+    parsed_wait = wait_for_finish == "true"
+    if media_file and media_file.filename and content_type in MEDIA_CONTENT_TYPES:
+        data = await media_file.read()
+        store.add_media_content_item(
+            package_id,
+            question_id,
+            purpose=purpose,
+            content_type=content_type,
+            filename=media_file.filename,
+            data=data,
+            placement=placement,
+            duration=parsed_duration,
+            wait_for_finish=parsed_wait,
+        )
+        return _redirect_edit(package_id)
+
+    resolved_value, resolved_is_ref = _resolve_content_value(
         content_type,
         value,
-        media_file,
     )
     store.add_content_item(
         package_id,
@@ -372,22 +357,8 @@ async def add_content_item(
         value=resolved_value,
         is_ref=resolved_is_ref,
         placement=placement,
-        duration=_optional_int(duration),
-        wait_for_finish=wait_for_finish == "true",
-    )
-    return _redirect_edit(package_id)
-
-
-@router.post("/packages/{package_id}/questions/{question_id}/answers")
-def add_answer(
-    package_id: int,
-    question_id: int,
-    text: str = Form(...),
-):
-    store.add_answer(
-        package_id,
-        question_id,
-        text=text.strip(),
+        duration=parsed_duration,
+        wait_for_finish=parsed_wait,
     )
     return _redirect_edit(package_id)
 
@@ -411,6 +382,28 @@ def delete_question(package_id: int, question_id: int):
 
 
 @router.post(
+    "/packages/{package_id}/questions/{question_id}/content/{item_id}/replace"
+)
+async def replace_content_item(
+    package_id: int,
+    question_id: int,
+    item_id: int,
+    media_file: UploadFile = File(...),
+):
+    if not media_file.filename:
+        raise HTTPException(status_code=400, detail="File is required")
+    data = await media_file.read()
+    store.replace_content_item_media(
+        package_id,
+        question_id,
+        item_id,
+        media_file.filename,
+        data,
+    )
+    return _redirect_edit(package_id)
+
+
+@router.post(
     "/packages/{package_id}/questions/{question_id}/content/{item_id}/delete"
 )
 def delete_content_item(package_id: int, question_id: int, item_id: int):
@@ -418,10 +411,13 @@ def delete_content_item(package_id: int, question_id: int, item_id: int):
     return _redirect_edit(package_id)
 
 
-@router.post("/packages/{package_id}/questions/{question_id}/answers/{answer_id}/delete")
-def delete_answer(package_id: int, question_id: int, answer_id: int):
-    store.delete_answer(package_id, question_id, answer_id)
-    return _redirect_edit(package_id)
+@router.get("/packages/{package_id}/files/{file_path:path}")
+def serve_package_file(package_id: int, file_path: str):
+    store.get_package(package_id)
+    target = resolve_package_file(package_id, file_path)
+    if target is None:
+        raise HTTPException(status_code=404, detail="File not found")
+    return FileResponse(target)
 
 
 @router.get("/packages/{package_id}/export")

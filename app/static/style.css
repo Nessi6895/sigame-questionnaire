@@ -31,6 +31,27 @@ main {
   margin-bottom: 1rem;
 }
 
+.package-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.5rem;
+}
+
+.package-action h2 {
+  font-size: 1.1rem;
+  margin-bottom: 0.25rem;
+}
+
+.package-action form {
+  margin-top: 0.75rem;
+}
+
+@media (max-width: 640px) {
+  .package-actions {
+    grid-template-columns: 1fr;
+  }
+}
+
 h1, h2, h3 {
   margin-top: 0;
 }
@@ -330,6 +351,7 @@ button.danger, .btn.danger {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 
 .grid-cell {
@@ -370,10 +392,11 @@ body.modal-open {
   inset: 0;
   background: rgba(0, 0, 0, 0.45);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  padding: 1rem;
+  padding: 1.5rem 1rem;
   z-index: 100;
+  overflow: auto;
 }
 
 .modal-backdrop[hidden] {
@@ -383,15 +406,188 @@ body.modal-open {
 .modal {
   background: #fff;
   border-radius: 8px;
-  width: min(560px, 100%);
-  max-height: calc(100vh - 2rem);
-  overflow-y: auto;
+  width: min(96vw, 1400px);
+  margin: 0 auto;
+  flex-shrink: 0;
   padding: 1.25rem 1.5rem;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.2);
+  overflow: visible;
 }
 
 .modal h2 {
   margin-top: 0;
+}
+
+.modal-form textarea {
+  width: 100%;
+  max-width: none;
+}
+
+.content-section {
+  margin-bottom: 1rem;
+}
+
+.content-section-title {
+  margin: 0 0 0.5rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.content-preview-list {
+  display: block;
+}
+
+.content-block-label {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-size: 0.8rem;
+}
+
+#modal-question-text-label {
+  display: block;
+  margin: 0;
+}
+
+#modal-question-text-label[hidden] {
+  display: none !important;
+}
+
+.content-preview {
+  margin-bottom: 1rem;
+  padding: 0.75rem;
+  border: 1px solid #e4e4e4;
+  border-radius: 4px;
+  background: #fafafa;
+}
+
+.content-preview-title {
+  margin: 0 0 0.5rem;
+  font-size: 0.9rem;
+}
+
+.content-preview-item + .content-preview-item {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid #eee;
+}
+
+.content-preview-label {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-size: 0.8rem;
+}
+
+.content-preview-text {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.content-preview-image-wrap {
+  width: 100%;
+  margin-bottom: 0.75rem;
+  overflow-x: auto;
+  overflow-y: visible;
+  text-align: center;
+}
+
+.content-preview-image {
+  display: inline-block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+  cursor: zoom-in;
+  vertical-align: top;
+}
+
+.content-add-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.content-media-block {
+  margin-bottom: 0.75rem;
+}
+
+.content-media-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.content-media-replace-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+  margin: 0;
+}
+
+.content-media-actions form {
+  margin: 0;
+}
+
+.image-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: rgba(0, 0, 0, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+  overflow: auto;
+}
+
+.image-lightbox[hidden] {
+  display: none;
+}
+
+.image-lightbox-img {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: calc(100vw - 4rem);
+  max-height: calc(100vh - 4rem);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+.image-lightbox-close {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: none;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.15);
+  color: #fff;
+  font-size: 1.5rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.image-lightbox-close:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+body.lightbox-open {
+  overflow: hidden;
+}
+
+.content-preview-audio,
+.content-preview-video {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+}
+
+.content-preview-video {
+  max-height: 220px;
 }
 
 .modal-form label {

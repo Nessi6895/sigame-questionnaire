@@ -4,7 +4,28 @@
 
 {% block content %}
 <h1>Пакеты</h1>
-<p><a class="btn" href="/packages/new">Создать пакет</a></p>
+{% if error %}
+<p class="error-banner">{{ error }}</p>
+{% endif %}
+
+<div class="card package-actions">
+  <div class="package-action">
+    <h2>Создать новый</h2>
+    <p class="muted">Пустой пакет с нуля</p>
+    <a class="btn" href="/packages/new">Создать пакет</a>
+  </div>
+  <div class="package-action">
+    <h2>Импортировать</h2>
+    <p class="muted">Загрузить существующий .siq</p>
+    <form method="post" action="/packages/import" enctype="multipart/form-data">
+      <label>
+        Файл .siq
+        <input type="file" name="file" accept=".siq" required>
+      </label>
+      <button type="submit" class="btn">Импортировать</button>
+    </form>
+  </div>
+</div>
 
 <div class="card">
   {% if packages %}

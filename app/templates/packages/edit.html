@@ -94,7 +94,7 @@
 <div class="modal-backdrop" id="question-modal" hidden>
   <div class="modal" role="dialog" aria-labelledby="modal-title">
     <h2 id="modal-title">Вопрос</h2>
-    <form id="question-modal-form" class="modal-form" method="post" action="/packages/{{ package.id }}/questions/save">
+    <form id="question-modal-form" class="modal-form" method="post" action="/packages/{{ package.id }}/questions/save" enctype="multipart/form-data">
       <input type="hidden" name="theme_id" id="modal-theme-id">
       <input type="hidden" name="order_index" id="modal-order-index">
       <input type="hidden" name="question_id" id="modal-question-id" value="">
@@ -128,15 +128,35 @@
       </p>
 
       <div id="modal-question-body">
-        <label>Текст вопроса *
-          <textarea name="question_text" id="modal-question-text" rows="4"></textarea>
-        </label>
+        <div id="modal-question-section" class="content-section">
+          <p class="content-section-title">Вопрос</p>
+          <div id="modal-question-content-list" class="content-preview-list"></div>
+
+          <label id="modal-question-text-label" hidden>
+            <span class="content-block-label muted">Текст</span>
+            <textarea name="question_text" id="modal-question-text" rows="4"></textarea>
+          </label>
+
+          <div class="content-add-actions" id="modal-question-add-actions">
+            <button type="button" class="secondary" id="modal-add-text">Добавить текст</button>
+            <button type="button" class="danger" id="modal-remove-text" hidden>Убрать текст</button>
+            <button type="button" class="secondary" id="modal-add-image">Добавить картинку</button>
+            <button type="button" class="secondary" id="modal-add-audio">Добавить аудио</button>
+          </div>
+
+          <div id="modal-pending-media-inputs" hidden></div>
+        </div>
 
         <fieldset class="answers-fieldset">
           <legend>Ответы *</legend>
           <div id="modal-answers"></div>
           <button type="button" class="secondary" id="modal-add-answer">+ ответ</button>
         </fieldset>
+
+        <div id="modal-answer-reveal" class="content-section" hidden>
+          <p class="content-section-title">Пояснение к ответу</p>
+          <div id="modal-answer-reveal-list" class="content-preview-list"></div>
+        </div>
       </div>
 
       <p class="modal-hint muted" id="modal-hint">Заполните все обязательные поля, чтобы сохранить.</p>
@@ -152,162 +172,17 @@
   </div>
 </div>
 
-<script id="questions-data" type="application/json">{{ questions_data | safe }}</script>
+<div id="image-lightbox" class="image-lightbox" hidden>
+  <button type="button" class="image-lightbox-close" id="image-lightbox-close" aria-label="Закрыть">×</button>
+  <img class="image-lightbox-img" id="image-lightbox-img" src="" alt="">
+</div>
+
+<script src="/static/edit-question.js?v=1"></script>
 <script>
-const SECRET_FORM_TYPES = new Set(["secret", "secretPublicPrice"]);
-const questionsData = JSON.parse(document.getElementById("questions-data").textContent || "{}");
-
-const modal = document.getElementById("question-modal");
-const form = document.getElementById("question-modal-form");
-const deleteForm = document.getElementById("question-delete-form");
-const answersBox = document.getElementById("modal-answers");
-const submitBtn = document.getElementById("modal-submit");
-const questionBody = document.getElementById("modal-question-body");
-const typeSelect = document.getElementById("modal-question-type");
-const secretFields = document.getElementById("modal-secret-fields");
-const secretNote = document.getElementById("modal-secret-note");
-
-function addAnswerField(value = "") {
-  const row = document.createElement("div");
-  row.className = "answer-row";
-  const input = document.createElement("input");
-  input.type = "text";
-  input.name = "answers";
-  input.value = value;
-  input.placeholder = "Правильный ответ";
-  input.addEventListener("input", updateSubmitState);
-  const removeBtn = document.createElement("button");
-  removeBtn.type = "button";
-  removeBtn.className = "danger icon-btn";
-  removeBtn.textContent = "×";
-  removeBtn.title = "Убрать ответ";
-  removeBtn.addEventListener("click", () => {
-    if (answersBox.children.length <= 1) return;
-    row.remove();
-    updateSubmitState();
-  });
-  row.appendChild(input);
-  row.appendChild(removeBtn);
-  answersBox.appendChild(row);
-}
-
-function resetAnswers(values = [""]) {
-  answersBox.replaceChildren();
-  values.forEach((value) => addAnswerField(value));
-}
-
-function updateTypeFields() {
-  const type = typeSelect.value;
-  const isSecret = SECRET_FORM_TYPES.has(type);
-  const isNoQuestion = type === "secretNoQuestion";
-  secretFields.hidden = !isSecret;
-  secretNote.hidden = !isNoQuestion;
-  questionBody.hidden = isNoQuestion;
-  if (isNoQuestion) {
-    document.getElementById("modal-question-text").value = "";
-    resetAnswers([]);
-  } else if (answersBox.children.length === 0) {
-    resetAnswers([""]);
-  }
-  updateSubmitState();
-}
-
-function isFormComplete() {
-  const price = Number(document.getElementById("modal-price").value);
-  if (!Number.isFinite(price) || price < 1) return false;
-  if (typeSelect.value === "secretNoQuestion") return true;
-  const questionText = document.getElementById("modal-question-text").value.trim();
-  const answers = [...answersBox.querySelectorAll('input[name="answers"]')]
-    .map((input) => input.value.trim())
-    .filter(Boolean);
-  return Boolean(questionText) && answers.length > 0;
-}
-
-function updateSubmitState() {
-  submitBtn.disabled = !isFormComplete();
-}
-
-function openModal() {
-  modal.hidden = false;
-  document.body.classList.add("modal-open");
-}
-
-function closeModal() {
-  modal.hidden = true;
-  document.body.classList.remove("modal-open");
-}
-
-function openNewQuestion(themeId, orderIndex, defaultPrice) {
-  form.reset();
-  document.getElementById("modal-theme-id").value = themeId;
-  document.getElementById("modal-order-index").value = orderIndex;
-  document.getElementById("modal-question-id").value = "";
-  document.getElementById("modal-price").value = defaultPrice;
-  document.getElementById("modal-title").textContent = "Новый вопрос";
-  deleteForm.hidden = true;
-  resetAnswers([""]);
-  updateTypeFields();
-  openModal();
-}
-
-function openEditQuestion(questionId) {
-  const data = questionsData[String(questionId)];
-  if (!data) return;
-  document.getElementById("modal-theme-id").value = data.theme_id;
-  document.getElementById("modal-order-index").value = data.order_index;
-  document.getElementById("modal-question-id").value = data.id;
-  document.getElementById("modal-price").value = data.price;
-  typeSelect.value = data.question_type;
-  document.getElementById("modal-secret-theme").value = data.secret_theme || "";
-  document.getElementById("modal-secret-price-min").value = data.secret_price_min ?? "";
-  document.getElementById("modal-secret-price-max").value = data.secret_price_max ?? "";
-  document.getElementById("modal-secret-price-step").value = data.secret_price_step ?? "";
-  document.getElementById("modal-secret-selection-mode").value = data.secret_selection_mode || "";
-  document.getElementById("modal-question-text").value = data.question_text || "";
-  resetAnswers(data.answers.length ? data.answers : [""]);
-  document.getElementById("modal-title").textContent = "Редактирование вопроса";
-  deleteForm.action = `/packages/{{ package.id }}/questions/${questionId}/delete`;
-  deleteForm.hidden = false;
-  updateTypeFields();
-  openModal();
-}
-
-document.querySelectorAll(".js-add-question").forEach((button) => {
-  button.addEventListener("click", () => {
-    openNewQuestion(
-      button.dataset.themeId,
-      button.dataset.orderIndex,
-      button.dataset.defaultPrice
-    );
-  });
-});
-
-document.querySelectorAll(".js-edit-question").forEach((button) => {
-  button.addEventListener("click", () => openEditQuestion(button.dataset.questionId));
-});
-
-document.getElementById("modal-add-answer").addEventListener("click", () => {
-  addAnswerField("");
-  updateSubmitState();
-});
-
-document.getElementById("modal-cancel").addEventListener("click", closeModal);
-typeSelect.addEventListener("change", updateTypeFields);
-document.getElementById("modal-price").addEventListener("input", updateSubmitState);
-document.getElementById("modal-question-text").addEventListener("input", updateSubmitState);
-
-form.addEventListener("submit", (event) => {
-  if (!isFormComplete()) {
-    event.preventDefault();
-  }
-});
-
-modal.addEventListener("click", (event) => {
-  if (event.target === modal) closeModal();
-});
-
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !modal.hidden) closeModal();
+initEditQuestion({
+  packageId: {{ package.id }},
+  secretFormTypes: {{ secret_form_types | tojson }},
+  questionsUrl: "/packages/{{ package.id }}/questions.json",
 });
 </script>
 {% endblock %}

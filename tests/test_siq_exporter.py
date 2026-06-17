@@ -1,11 +1,12 @@
 import unittest
 import xml.etree.ElementTree as ET
 import zipfile
-from datetime import datetime
+from datetime import UTC, datetime
 from io import BytesIO
 
 from app.constants.content_types import PURPOSE_ANSWER, PURPOSE_QUESTION
 from app.exporter.siq_exporter import build_content_xml, export_package_to_siq
+from app.fs import package_dir, save_media_file
 from app.model import (
     Answer,
     NoRiskQuestion,
@@ -100,7 +101,7 @@ def _package(question) -> Package:
         id=1,
         name="Test",
         language="ru",
-        created_at=datetime.utcnow(),
+        created_at=datetime.now(UTC),
         rounds=[rnd],
     )
 
@@ -189,6 +190,39 @@ class ExporterQuestionTypeTests(unittest.TestCase):
         with zipfile.ZipFile(BytesIO(data)) as archive:
             self.assertIn("content.xml", archive.namelist())
             self.assertIn("<question", archive.read("content.xml").decode())
+
+    def test_export_includes_only_referenced_media(self):
+        import shutil
+
+        package = _package(
+            create_question(
+                SIMPLE,
+                question_id=1,
+                price=100,
+                order_index=0,
+                content_items=[
+                    QuestionContentItem(
+                        id=1,
+                        purpose=PURPOSE_QUESTION,
+                        type="image",
+                        value="Images/used.jpg",
+                        is_ref=True,
+                        order_index=0,
+                    )
+                ],
+                answers=[Answer(id=1, text="Answer")],
+            )
+        )
+        save_media_file(package.id, "image", "used.jpg", b"used")
+        save_media_file(package.id, "image", "orphan.jpg", b"orphan")
+        try:
+            siq_bytes = export_package_to_siq(package)
+            with zipfile.ZipFile(BytesIO(siq_bytes)) as archive:
+                names = archive.namelist()
+                self.assertIn("Images/used.jpg", names)
+                self.assertNotIn("Images/orphan.jpg", names)
+        finally:
+            shutil.rmtree(package_dir(package.id), ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import HTTPException
 
@@ -9,7 +9,14 @@ from app.constants.content_types import (
     PURPOSE_ANSWER,
     PURPOSE_QUESTION,
 )
-from app.fs import create_package_dir, remove_media_file, remove_package_dir, save_media_file
+from app.fs import (
+    create_package_dir,
+    remove_media_file,
+    remove_package_dir,
+    save_imported_media_files,
+    save_media_file,
+)
+from app.importer import SiqImportError, parse_siq
 from app.model import (
     Answer,
     Package,
@@ -60,6 +67,33 @@ class PackageStore:
             raise HTTPException(status_code=404, detail="Package not found")
         return package
 
+    def import_package(
+        self, siq_bytes: bytes, fallback_name: str | None = None
+    ) -> Package:
+        try:
+            package, media_files = parse_siq(siq_bytes, fallback_name=fallback_name)
+        except SiqImportError as error:
+            raise HTTPException(status_code=400, detail=str(error))
+
+        package_id = self._new_id()
+        package.id = package_id
+        package.created_at = datetime.now(UTC)
+        save_imported_media_files(package_id, media_files)
+
+        for rnd in package.rounds:
+            rnd.id = self._new_id()
+            for theme in rnd.themes:
+                theme.id = self._new_id()
+                for question in theme.questions:
+                    question.id = self._new_id()
+                    for item in question.content_items:
+                        item.id = self._new_id()
+                    for answer in question.answers:
+                        answer.id = self._new_id()
+
+        self._packages[package_id] = package
+        return package
+
     def create_package(
         self,
         name: str,
@@ -73,7 +107,7 @@ class PackageStore:
             publisher=publisher,
             language=language,
             difficulty=difficulty,
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(UTC),
         )
         self._packages[package.id] = package
         create_package_dir(package.id)
@@ -176,6 +210,7 @@ class PackageStore:
         secret_price_max: int | None = None,
         secret_price_step: int | None = None,
         secret_selection_mode: str | None = None,
+        pending_media: list[tuple[str, str, bytes]] | None = None,
     ) -> Question:
         try:
             validate_question_type(question_type)
@@ -199,6 +234,13 @@ class PackageStore:
             existing = self._find_question(package, question_id)
             question = rebuild_question(existing, question_type, price, secret=secret)
             question.order_index = order_index
+            preserved_items = [
+                item
+                for item in existing.content_items
+                if not (
+                    item.purpose == PURPOSE_QUESTION and item.type == CONTENT_TEXT
+                )
+            ]
         else:
             question = create_question(
                 question_type,
@@ -207,8 +249,9 @@ class PackageStore:
                 order_index=order_index,
                 secret=secret,
             )
+            preserved_items = []
 
-        question.content_items = []
+        question.content_items = list(preserved_items)
         stripped_text = question_text.strip()
         if stripped_text:
             question.content_items.append(
@@ -220,6 +263,16 @@ class PackageStore:
                     order_index=0,
                     placement=DEFAULT_PLACEMENT,
                 )
+            )
+
+        for content_type, filename, data in pending_media or []:
+            self.append_media_content_item(
+                package_id,
+                question,
+                PURPOSE_QUESTION,
+                content_type,
+                filename,
+                data,
             )
 
         question.answers = [
@@ -234,50 +287,89 @@ class PackageStore:
             self._raise_validation(error)
 
         if question_id is not None:
-            self._cleanup_question_files(package_id, existing)
-            theme.questions = [
-                question if entry.id == question_id else entry
-                for entry in theme.questions
-            ]
+            self._cleanup_orphaned_files(
+                package_id, existing.content_items, question.content_items
+            )
+            old_theme = self._find_theme_for_question(package, question_id)
+            if old_theme.id != theme.id:
+                old_theme.questions = [
+                    entry for entry in old_theme.questions if entry.id != question_id
+                ]
+                theme.questions.append(question)
+            else:
+                theme.questions = [
+                    question if entry.id == question_id else entry
+                    for entry in theme.questions
+                ]
         else:
             theme.questions.append(question)
 
         return question
 
-    def update_question(
+    def append_media_content_item(
         self,
         package_id: int,
-        question_id: int,
-        price: int,
-        question_type: str,
-        secret_theme: str | None = None,
-        secret_price_min: int | None = None,
-        secret_price_max: int | None = None,
-        secret_price_step: int | None = None,
-        secret_selection_mode: str | None = None,
-    ) -> Question:
+        question: Question,
+        purpose: str,
+        content_type: str,
+        filename: str,
+        data: bytes,
+        *,
+        placement: str = DEFAULT_PLACEMENT,
+        duration: int | None = None,
+        wait_for_finish: bool = True,
+    ) -> QuestionContentItem:
+        if content_type not in MEDIA_CONTENT_TYPES:
+            raise HTTPException(status_code=400, detail="Not a media content type")
         try:
-            validate_question_type(question_type)
-            validate_selection_mode(secret_selection_mode)
+            validate_content_item_purpose(purpose)
+            validate_content_item_type(content_type)
         except ValidationError as error:
             self._raise_validation(error)
 
+        path = save_media_file(package_id, content_type, filename, data)
+        order_index = sum(
+            1 for item in question.content_items if item.purpose == purpose
+        )
+        item = QuestionContentItem(
+            id=self._new_id(),
+            purpose=purpose,
+            type=content_type,
+            value=path,
+            is_ref=True,
+            placement=placement,
+            duration=duration,
+            wait_for_finish=wait_for_finish,
+            order_index=order_index,
+        )
+        question.content_items.append(item)
+        return item
+
+    def add_media_content_item(
+        self,
+        package_id: int,
+        question_id: int,
+        purpose: str,
+        content_type: str,
+        filename: str,
+        data: bytes,
+        *,
+        placement: str = DEFAULT_PLACEMENT,
+        duration: int | None = None,
+        wait_for_finish: bool = True,
+    ) -> QuestionContentItem:
         question = self._find_question(self.get_package(package_id), question_id)
-        secret = None
-        if question_type in (SECRET, SECRET_PUBLIC_PRICE):
-            secret = secret_settings_from_form(
-                secret_theme,
-                secret_price_min,
-                secret_price_max,
-                secret_price_step,
-                secret_selection_mode,
-            )
-        rebuilt = rebuild_question(question, question_type, price, secret=secret)
-        theme = self._find_theme_for_question(self.get_package(package_id), question_id)
-        theme.questions = [
-            rebuilt if entry.id == question_id else entry for entry in theme.questions
-        ]
-        return rebuilt
+        return self.append_media_content_item(
+            package_id,
+            question,
+            purpose,
+            content_type,
+            filename,
+            data,
+            placement=placement,
+            duration=duration,
+            wait_for_finish=wait_for_finish,
+        )
 
     def add_content_item(
         self,
@@ -315,6 +407,31 @@ class PackageStore:
         question.content_items.append(item)
         return item
 
+    def replace_content_item_media(
+        self,
+        package_id: int,
+        question_id: int,
+        item_id: int,
+        filename: str,
+        content: bytes,
+    ) -> QuestionContentItem:
+        question = self._find_question(self.get_package(package_id), question_id)
+        item = next(
+            (entry for entry in question.content_items if entry.id == item_id),
+            None,
+        )
+        if item is None:
+            raise HTTPException(status_code=404, detail="Content item not found")
+        if item.type not in MEDIA_CONTENT_TYPES:
+            raise HTTPException(
+                status_code=400, detail="Only media content items can be replaced"
+            )
+        if item.is_ref:
+            remove_media_file(package_id, item.value)
+        item.value = save_media_file(package_id, item.type, filename, content)
+        item.is_ref = True
+        return item
+
     def delete_content_item(
         self, package_id: int, question_id: int, item_id: int
     ) -> None:
@@ -330,17 +447,6 @@ class PackageStore:
         question.content_items = [
             entry for entry in question.content_items if entry.id != item_id
         ]
-
-    def add_answer(
-        self,
-        package_id: int,
-        question_id: int,
-        text: str,
-    ) -> Answer:
-        question = self._find_question(self.get_package(package_id), question_id)
-        answer = Answer(id=self._new_id(), text=text)
-        question.answers.append(answer)
-        return answer
 
     def delete_round(self, package_id: int, round_id: int) -> None:
         package = self.get_package(package_id)
@@ -365,16 +471,6 @@ class PackageStore:
         theme = self._find_theme_for_question(package, question_id)
         theme.questions = [q for q in theme.questions if q.id != question_id]
 
-    def delete_answer(
-        self, package_id: int, question_id: int, answer_id: int
-    ) -> None:
-        question = self._find_question(self.get_package(package_id), question_id)
-        if not any(answer.id == answer_id for answer in question.answers):
-            raise HTTPException(status_code=404, detail="Answer not found")
-        question.answers = [
-            answer for answer in question.answers if answer.id != answer_id
-        ]
-
     def validate_for_export(self, package_id: int) -> Package:
         package = self.get_package(package_id)
         try:
@@ -383,15 +479,29 @@ class PackageStore:
             self._raise_validation(error)
         return package
 
-    def save_content_file(
-        self, package_id: int, content_type: str, filename: str, content: bytes
-    ) -> str:
-        return save_media_file(package_id, content_type, filename, content)
-
     def _cleanup_question_files(self, package_id: int, question: Question) -> None:
         for item in question.content_items:
             if item.is_ref and item.type in MEDIA_CONTENT_TYPES:
                 remove_media_file(package_id, item.value)
+
+    def _cleanup_orphaned_files(
+        self,
+        package_id: int,
+        old_items: list[QuestionContentItem],
+        new_items: list[QuestionContentItem],
+    ) -> None:
+        old_refs = {
+            item.value
+            for item in old_items
+            if item.is_ref and item.type in MEDIA_CONTENT_TYPES
+        }
+        new_refs = {
+            item.value
+            for item in new_items
+            if item.is_ref and item.type in MEDIA_CONTENT_TYPES
+        }
+        for ref in old_refs - new_refs:
+            remove_media_file(package_id, ref)
 
     def _find_round_for_theme(self, package: Package, theme_id: int) -> Round:
         for rnd in package.rounds:
